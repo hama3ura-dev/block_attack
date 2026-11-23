@@ -4,25 +4,45 @@
 ■ ファイル構成
   block\
     index.html    … ゲーム本体（スマホ向けの縦長画面。PC でもマウスで遊べます）
-    block1a.png   … ステージ1 農村 最初の絵（朝）            1122×960
-    block1b.png   … ステージ1 農村 ブロックを崩すと見える絵（夜） 1122×960
-    block1c.png   … ステージ1 サムネイル（ステージセレクト用）  561×480
-    block2a.png   … ステージ2 街 最初の絵（朝）              1122×960
-    block2b.png   … ステージ2 街 ブロックを崩すと見える絵（夜）   1122×960
-    block2c.png   … ステージ2 サムネイル                       561×480
-    block3a.png   … ステージ3 花畑 最初の絵（つぼみ）          1122×960
-    block3b.png   … ステージ3 花畑 ブロックを崩すと見える絵（開花） 1122×960
-    block3c.png   … ステージ3 サムネイル                       561×480
-    clear.png     … 3ステージすべてクリアしたときのご褒美画面    1206×2622
+    index_back.html … 効果音・BGM を付ける前の index.html（バックアップ）
+    image\
+      block1a.png   … ステージ1 農村 最初の絵（朝）            1122×960
+      block1b.png   … ステージ1 農村 ブロックを崩すと見える絵（夜） 1122×960
+      block1c.png   … ステージ1 サムネイル（ステージセレクト用）  561×480
+      block2a.png   … ステージ2 街 最初の絵（朝）              1122×960
+      block2b.png   … ステージ2 街 ブロックを崩すと見える絵（夜）   1122×960
+      block2c.png   … ステージ2 サムネイル                       561×480
+      block3a.png   … ステージ3 花畑 最初の絵（つぼみ）          1122×960
+      block3b.png   … ステージ3 花畑 ブロックを崩すと見える絵（開花） 1122×960
+      block3c.png   … ステージ3 サムネイル                       561×480
+      clear.png     … 3ステージすべてクリアしたときのご褒美画面    1206×2622
     readme.txt    … このファイル
+    se\
+      start.mp3   … ステージ開始のフレーズ
+      brick.mp3   … ボールがブロックに当たった音
+      paddle.mp3  … ボールがパドルに当たった音
+      wall.mp3    … ボールが壁・天井に当たった音
+      miss.mp3    … ミスしたときの音
+      clear.mp3   … ステージクリアのジングル（ステージ1・2・3共通）
+      allclear.mp3 … 3ステージすべてクリアしたときのジングル
+    bgm\
+      stage1.mp3  … ステージ1 の BGM（ロック / 120 BPM）
+      stage2.mp3  … ステージ2 の BGM（ロック / 140 BPM）
+      stage3.mp3  … ステージ3 の BGM（ロック / 170 BPM・一番速い）
+      stage1b.mp3 / stage2b.mp3 / stage3b.mp3
+                  … 上の3曲のアップテンポ版（138 / 161 / 195 BPM）。
+                    ブロックが残り少なくなると切り替わる
     option\
       make_stages.ps1 … 上の画像（block1a～block3c・clear.png）をまとめて作り直すスクリプト
+      make_se.py      … 効果音（se フォルダ）を作り直す Python スクリプト
+      make_bgm.py     … BGM（bgm フォルダ）を作り直す Python スクリプト
     backup\
       … 以前の PC版（横長画面）一式。使うときは backup の index.html を開きます。
 
-  ※ ゲームに必要なのは index.html と画像だけです。option / backup フォルダは無くても動きます。
+  ※ ゲームに必要なのは index.html と image / se / bgm フォルダです。option / backup フォルダは無くても動きます。
+    se / bgm フォルダが無い場合は、音が鳴らないだけでゲームは遊べます。
 
-■ 画像の名前のルール
+■ 画像の名前のルール（image フォルダに置きます）
   block[ステージ番号][a / b / c].png
     a … 最初の絵（ブロックの絵）
     b … ブロックが崩れたときに下から見える絵
@@ -46,7 +66,7 @@
 
 ■ 操作
   ・スマホ：画面を左右になぞるとパドルが動き、タップで発射。
-    パドルは指で隠れないよう、画面下端から少し上にあります。
+    パドルは指で隠れないよう、画面下端から少し上（CONFIG の paddleFromBottom）にあります。
     パドルの下（「ここを左右になぞって操作」と書いてあるあたり）をなぞると遊びやすいです。
   ・マウス：動かすとパドルが動き、クリックで発射。
   ・スマホでは画面がスクロールしたり拡大したりしないようにしてあります。
@@ -76,7 +96,8 @@
 ■ 設定（index.html の先頭付近にある CONFIG）
   width / height    … ゲーム画面の大きさ（初期値 402 / 874）
   stages            … ステージの名前と説明（ステージセレクトに表示）
-  clearImage        … ご褒美画面の画像（初期値 "clear.png"）
+  imageDir          … 画像を置くフォルダ（初期値 "image/"）
+  clearImage        … ご褒美画面の画像（imageDir の中。初期値 "clear.png"）
   rows / cols       … ブロックの段数・列数（初期値 10 / 6）
   brickHeight       … 1段の高さ（初期値 32）
   brickAreaTop      … ブロック領域の上端の位置（初期値 66）
@@ -99,6 +120,49 @@
   ・ブロックが減って天井まで抜けるようになると、加速が一気に早まります。
   ・難しく感じたら speedMax や各 speedUp～ を小さく、簡単すぎたら大きくしてください。
 
+■ パドルの位置（CONFIG）
+  paddleFromBottom  … パドルの位置（画面の下端からの距離。初期値 200、以前は 120）
+                      大きくするほどパドルが上になり、下の指を置く場所が広くなります。
+
+■ 音の設定（CONFIG）
+  sound             … false にすると音を鳴らさない（初期値 true）
+  seVolume          … 効果音の音量 0.0～1.0（初期値 1.0）
+  bgmVolume         … BGM の音量 0.0～1.0（初期値 1.0）
+  se                … 効果音のファイル（start / brick / paddle / wall / miss / clear / allclear）
+  bgm               … ステージ1・2・3 の BGM。
+                        file / bpm         … ふだんの曲とそのテンポ
+                        fastFile / fastBpm … アップテンポ版の曲とそのテンポ
+                        bars               … 小節数
+                      1周の長さ（bars × 4拍 × 60 ÷ bpm 秒）でループします。
+                      曲を差し替えるときは、その曲の bpm と bars に合わせてください。
+  fastBgmAtBricksLeft … 残りのブロックがこの数以下になったら、アップテンポ版の BGM に
+                      切り替える（初期値 10）
+  bgmGapAfterStart  … スタートのフレーズが鳴り終わってから BGM が始まるまでの間（初期値 0.2 秒）
+  bgmLoopStart      … ループの開始位置（初期値 0.1 秒。MP3 の先頭の無音をとばすため）
+
+  ・ステージを選ぶと start.mp3 が鳴り、鳴り終わってから BGM が始まります。
+  ・ブロックが残り 10 個（fastBgmAtBricksLeft）になると、BGM がアップテンポ版に切り替わります。
+  ・ミスしても BGM は続きます。ゲームオーバーで BGM は止まります。
+  ・ステージクリアで BGM が止まり、clear.mp3 が鳴ります。
+    3ステージ目をクリアしたときは、代わりに allclear.mp3 が鳴ります。
+  ・スマホを別のアプリに切り替えると音は止まり、戻ると再開します。
+  ・スマホは最初にタップするまで音を出せない決まりなので、最初のタップから音が出ます。
+  ・Web サーバーに置いたとき（スマホなど）は、BGM がつなぎ目なしでループします。
+    PC で index.html をダブルクリックして開いたときも音は鳴りますが、別の方法で鳴らすので、
+    BGM のつなぎ目がごくわずかにずれることがあります。
+  ・iPhone はマナーモード（消音スイッチ）にしていると音が鳴らないことがあります。
+
+■ 効果音・BGM の作り直し（option フォルダ）
+  Python 3 と numpy・lameenc が必要です（pip install numpy lameenc）。
+  option フォルダで次のように実行すると、se / bgm フォルダの mp3 が上書きされます。
+    python make_se.py ..\se
+    python make_bgm.py ..\bgm
+  ・make_bgm.py の先頭の BGM_RMS_DB で BGM の音量（初期値 -20）を変えられます。
+  ・make_bgm.py の先頭の FAST_TEMPO_RATE でアップテンポ版の速さ（初期値 1.15 = 15% 速い）を
+    変えられます。変えたら index.html の CONFIG.bgm の fastBpm も合わせてください。
+  ・曲のテンポやコード・メロディは make_bgm.py の SONGS にあります。
+    テンポや小節数を変えたら、index.html の CONFIG.bgm の bpm / bars も合わせてください。
+
 ■ サンプル画像の作り直し（option フォルダ）
   画像ファイルではなく、四角形・三角形・円などの図形をプログラムで描いて
   絵を作っています（Windows の PowerShell で実行）。
@@ -107,8 +171,8 @@
   block1a～block3c.png と clear.png の10枚が保存されます。
     .\make_stages.ps1
 
-  ・ゲームで使っている block フォルダの画像は上書きしません。
-    できた画像を使いたいときは、block フォルダへコピー（上書き）してください。
+  ・ゲームで使っている image フォルダの画像は上書きしません。
+    できた画像を使いたいときは、image フォルダへコピー（上書き）してください。
   ・保存先を変えたいときは -OutDir で指定します（例: .\make_stages.ps1 -OutDir C:\temp）。
   ・option フォルダ内の同じ名前の画像は、実行するたびに上書きされます。
   ・スクリプトを編集して保存するときは、文字コードを「UTF-8（BOM 付き）」にしてください。

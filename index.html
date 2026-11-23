@@ -45,14 +45,15 @@ const CONFIG = {
   height: 874,          // ゲーム画面の高さ（論理ピクセル）
 
   // ----- ステージ -----
-  // 画像は block[ステージ番号][a/b/c].png
+  // 画像は imageDir フォルダの中の block[ステージ番号][a/b/c].png
   //   a = 最初の絵 / b = ブロックを崩すと見える絵 / c = ステージセレクトのサムネイル
   stages: [
     { name: "農村", desc: "朝 → 夜" },
     { name: "街",   desc: "朝 → 夜" },
     { name: "花畑", desc: "つぼみ → 開花" },
   ],
-  clearImage: "clear.png", // 全ステージクリアのご褒美画面（縦画面いっぱいに表示）
+  imageDir: "image/",      // 画像を置くフォルダ（index.html から見た場所）
+  clearImage: "clear.png", // 全ステージクリアのご褒美画面（imageDir の中。縦画面いっぱいに表示）
 
   // ----- ブロック -----
   rows: 10,
@@ -60,6 +61,11 @@ const CONFIG = {
   brickAreaTop: 66,     // ブロック領域の上端
   brickHeight: 32,      // 1段の高さ（10段 × 32 = 320px → 画面の上半分くらい）
   sideMargin: 14,       // 左右の余白
+
+  // ----- パドル -----
+  // パドルの位置（画面の下端からの距離）。大きくするほどパドルが上になり、
+  // パドルの下の「指を置いてなぞる場所」が広くなる（以前は 120）
+  paddleFromBottom: 200,
 
   // ----- 残機 -----
   lives: 3,             // 最初の残機
@@ -73,6 +79,34 @@ const CONFIG = {
   speedUpPerCeiling: 4, // 天井で跳ね返るごとに速くなる量
   speedDownOnMiss: 90,  // 残機を1つ失ったときに遅くする量（最初のスピードより遅くはならない）
   speedDownOnStageClear: 100, // ステージをクリアして次へ進むときに遅くする量
+
+  // ----- 音 -----
+  sound: true,          // false にすると音を鳴らさない
+  seVolume: 1.0,        // 効果音の音量（0.0〜1.0）
+  bgmVolume: 1.0,       // BGM の音量（0.0〜1.0）。BGM のファイル自体も効果音より小さめに作ってある
+  // 効果音のファイル
+  se: {
+    start:  "se/start.mp3",   // ステージ開始のフレーズ
+    brick:  "se/brick.mp3",   // ブロックに当たった
+    paddle: "se/paddle.mp3",  // パドルに当たった
+    wall:   "se/wall.mp3",    // 壁・天井に当たった
+    miss:   "se/miss.mp3",    // ミス
+    clear:  "se/clear.mp3",   // ステージクリアのジングル（ステージ1・2・3共通）
+    allclear: "se/allclear.mp3", // 3ステージすべてクリアしたときのジングル
+  },
+  // BGM（ステージ1・2・3の順）。スタートのフレーズが鳴り終わってから始まり、ループする
+  //   file     … ふだんの BGM
+  //   fastFile … ブロックが残り少なくなったら切り替わる、アップテンポ版の BGM
+  //   bpm / fastBpm / bars … 曲のテンポと小節数（1周の長さ = bars × 4拍 × 60 ÷ bpm 秒）。
+  //                曲を差し替えたときは、その曲に合わせて変える
+  bgm: [
+    { file: "bgm/stage1.mp3", bpm: 120, fastFile: "bgm/stage1b.mp3", fastBpm: 138, bars: 16 },
+    { file: "bgm/stage2.mp3", bpm: 140, fastFile: "bgm/stage2b.mp3", fastBpm: 161, bars: 16 },
+    { file: "bgm/stage3.mp3", bpm: 170, fastFile: "bgm/stage3b.mp3", fastBpm: 195, bars: 16 },
+  ],
+  fastBgmAtBricksLeft: 10, // 残りのブロックがこの数以下になったら、アップテンポ版の BGM に切り替える
+  bgmGapAfterStart: 0.2, // スタートのフレーズが終わってから BGM が始まるまでの間（秒）
+  bgmLoopStart: 0.1,     // ループの開始位置（秒）。MP3 の先頭にある無音をとばすため
 };
 
 const canvas = document.getElementById("game");
@@ -121,20 +155,172 @@ function drawCover(img, x, y, w, h) {
   ctx.drawImage(img, f.sx, f.sy, w / f.scale, h / f.scale, x, y, w, h);
 }
 
+// ===== 音（効果音・BGM） =====
+// ・Web サーバーに置いたとき（スマホなど）は Web Audio で鳴らす。BGM はつなぎ目なしでループする。
+// ・PC で index.html をダブルクリックして開いたとき（file://）は Web Audio で読み込めないので、
+//   普通の <audio> で鳴らす（BGM のループはほぼつなぎ目なし）。
+// ・スマホは最初にタップするまで音が出せないので、タップのたびに unlock() を呼んでいる。
+const Sound = (() => {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const useWebAudio = !!AC && location.protocol !== "file:";
+  let ac = null, seGain = null, bgmGain = null;
+  const buffers = {};   // Web Audio 用に読み込んだ音
+  const elems = {};     // <audio> で鳴らす場合の音
+  let bgmSrc = null, bgmEl = null, bgmTimer = null, bgmToken = 0;
+
+  function bgmKey(i, fast) { return (fast ? "bgmFast" : "bgm") + i; }
+  function loopLength(i, fast) {
+    const b = CONFIG.bgm[i];
+    return b.bars * 4 * 60 / (fast ? b.fastBpm : b.bpm);
+  }
+
+  function decode(ab) {
+    // 古い Safari は Promise 形式に対応していないのでコールバック形式で呼ぶ
+    return new Promise((res, rej) => ac.decodeAudioData(ab, res, rej));
+  }
+  function makeElem(url) {
+    const a = new Audio(url);
+    a.preload = "auto";
+    return a;
+  }
+  async function loadOne(key, url) {
+    if (useWebAudio) {
+      try {
+        const r = await fetch(url);
+        if (!r.ok) throw new Error(r.status);
+        buffers[key] = await decode(await r.arrayBuffer());
+        return;
+      } catch (e) { /* 読めなければ <audio> で鳴らす */ }
+    }
+    elems[key] = makeElem(url);
+  }
+
+  function load() {
+    if (!CONFIG.sound) return Promise.resolve();
+    if (useWebAudio) {
+      ac = new AC();
+      seGain = ac.createGain();  seGain.gain.value = CONFIG.seVolume;  seGain.connect(ac.destination);
+      bgmGain = ac.createGain(); bgmGain.gain.value = CONFIG.bgmVolume; bgmGain.connect(ac.destination);
+    }
+    const jobs = Object.entries(CONFIG.se).map(([k, url]) => loadOne(k, url));
+    CONFIG.bgm.forEach((b, i) => {
+      jobs.push(loadOne(bgmKey(i, false), b.file));
+      if (b.fastFile) jobs.push(loadOne(bgmKey(i, true), b.fastFile));
+    });
+    return Promise.all(jobs);
+  }
+
+  function unlock() {
+    if (ac && ac.state !== "running") ac.resume();
+  }
+
+  function play(key) {
+    if (!CONFIG.sound) return;
+    if (buffers[key]) {
+      const src = ac.createBufferSource();
+      src.buffer = buffers[key];
+      src.connect(seGain);
+      src.start();
+    } else if (elems[key]) {
+      const a = elems[key].cloneNode();
+      a.volume = CONFIG.seVolume;
+      a.play().catch(() => {});
+    }
+  }
+
+  function duration(key) {
+    if (buffers[key]) return buffers[key].duration;
+    const d = elems[key] && elems[key].duration;
+    return isFinite(d) ? d : 2.0;
+  }
+
+  function stopBGM() {
+    bgmToken++;
+    clearTimeout(bgmTimer);
+    if (bgmSrc) { try { bgmSrc.stop(); } catch (e) {} bgmSrc = null; }
+    if (bgmEl) { bgmEl.pause(); bgmEl = null; }
+  }
+
+  // delay 秒後にステージ i の BGM をループ再生（fast = true ならアップテンポ版）
+  function playBGM(i, delay, fast = false) {
+    stopBGM();
+    if (!CONFIG.sound || !CONFIG.bgm[i]) return;
+    if (fast && !buffers[bgmKey(i, true)] && !elems[bgmKey(i, true)]) fast = false; // 速い版が無ければふだんの曲
+    const key = bgmKey(i, fast);
+    const len = loopLength(i, fast);
+    const loopStart = CONFIG.bgmLoopStart;
+    const loopEnd = loopStart + len;
+    if (buffers[key]) {
+      const src = ac.createBufferSource();
+      src.buffer = buffers[key];
+      src.loop = true;
+      src.loopStart = loopStart;
+      src.loopEnd = Math.min(loopEnd, buffers[key].duration);
+      src.connect(bgmGain);
+      src.start(ac.currentTime + delay);
+      bgmSrc = src;
+    } else if (elems[key]) {
+      const token = bgmToken;
+      bgmTimer = setTimeout(() => {
+        if (token !== bgmToken) return;
+        const a = elems[key];
+        a.volume = CONFIG.bgmVolume;
+        a.loop = true;
+        a.currentTime = 0;
+        // ファイルの最後に曲の頭が少し付いているので、1周分進んだら巻き戻す
+        a.ontimeupdate = () => { if (a.currentTime >= loopEnd) a.currentTime -= len; };
+        a.play().catch(() => {});
+        bgmEl = a;
+      }, delay * 1000);
+    }
+  }
+
+  // ステージ開始：スタートのフレーズ → 鳴り終わってから BGM
+  function startStage(i) {
+    play("start");
+    playBGM(i, duration("start") + CONFIG.bgmGapAfterStart);
+  }
+
+  // ブロックが残り少なくなった：アップテンポ版に切り替え（すぐに鳴らす）
+  function fastBGM(i) {
+    playBGM(i, 0, true);
+  }
+
+  // ステージクリア：BGM を止めてジングル（最後のステージなら全クリア用）
+  function stageClear(isAllClear) {
+    stopBGM();
+    play(isAllClear ? "allclear" : "clear");
+  }
+
+  // アプリを切り替えたり画面を消したりしたら音を止め、戻ったら再開
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (ac) ac.suspend();
+      if (bgmEl) bgmEl.pause();
+    } else {
+      if (ac) ac.resume();
+      if (bgmEl) bgmEl.play().catch(() => {});
+    }
+  });
+
+  return { load, unlock, play, startStage, fastBGM, stageClear, stopBGM };
+})();
+
 const stageImgs = []; // [{ a, b, c, fitA, fitB }]
 let clearImg = null;
 
 // ===== ゲーム状態 =====
 const ROW_COLORS = ["#ef4444", "#f97316", "#eab308", "#22c55e", "#3b82f6"];
 const STAGE_COLORS = ["#4CAF50", "#3B82F6", "#EC4899"];
-// パドルは指で隠れないよう、画面の下端から少し上に置く
-const paddle = { w: 80, h: 12, x: W / 2 - 40, y: H - 120 };
+// パドルは指で隠れないよう、画面の下端から CONFIG.paddleFromBottom だけ上に置く
+const paddle = { w: 80, h: 12, x: W / 2 - 40, y: H - CONFIG.paddleFromBottom };
 const ball = { r: 7, x: 0, y: 0, vx: 0, vy: 0 };
 let bricks = [];
 let score = 0, lives = CONFIG.lives;
 let speedBoost = 0;   // 最初のスピードからの上乗せ分
 let cleared = [];     // ステージごとのクリア済みフラグ
 let stage = 0;        // 今遊んでいるステージ（0始まり）
+let bgmIsFast = false; // アップテンポ版の BGM に切り替え済みか
 // scene: select（ステージ選択）| ready（発射待ち）| playing | stageclear | over | allclear
 let scene = "select";
 let sceneTime = 0;    // 今の画面になった時刻（誤タップ防止用）
@@ -183,6 +369,7 @@ function resetAll() {
   lives = CONFIG.lives;
   speedBoost = 0;
   cleared = new Array(STAGE_COUNT).fill(false);
+  Sound.stopBGM();
   setScene("select");
 }
 
@@ -191,10 +378,13 @@ function startStage(i) {
   initBricks();
   paddle.x = W / 2 - paddle.w / 2;
   resetBall();
+  bgmIsFast = false;
+  Sound.startStage(i); // スタートのフレーズ → BGM
 }
 
 function stageClear() {
   cleared[stage] = true;
+  Sound.stageClear(cleared.every(c => c)); // クリアのジングル（全ステージクリアなら特別なジングル）
   lives += CONFIG.livesBonusOnClear;           // ボールが1個増える
   changeSpeed(-CONFIG.speedDownOnStageClear);  // 次のステージは少し遅く始まる
   setScene("stageclear");
@@ -233,6 +423,7 @@ canvas.addEventListener("pointermove", e => {
 // クリック / タップ
 canvas.addEventListener("pointerdown", e => {
   e.preventDefault();
+  Sound.unlock(); // スマホは最初のタップで音が出せるようになる
   const p = toGame(e);
   // 画面が切り替わった直後の誤タップは無視
   if (performance.now() - sceneTime < 500) return;
@@ -290,21 +481,23 @@ function update(dt) {
 
 function collide() {
   // 壁
-  if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx); }
-  if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx); }
+  if (ball.x - ball.r < 0) { ball.x = ball.r; ball.vx = Math.abs(ball.vx); Sound.play("wall"); }
+  if (ball.x + ball.r > W) { ball.x = W - ball.r; ball.vx = -Math.abs(ball.vx); Sound.play("wall"); }
   if (ball.y - ball.r < 0) {
     // 天井で跳ね返る → 少し速くなる
     ball.y = ball.r;
     ball.vy = Math.abs(ball.vy);
     changeSpeed(CONFIG.speedUpPerCeiling);
     applySpeed();
+    Sound.play("wall");
   }
 
   // 落下 → 残機を減らしてスピードを少し緩める
   if (ball.y - ball.r > H) {
     lives--;
     changeSpeed(-CONFIG.speedDownOnMiss);
-    if (lives <= 0) setScene("over");
+    Sound.play("miss");
+    if (lives <= 0) { Sound.stopBGM(); setScene("over"); }
     else resetBall();
     return true;
   }
@@ -320,6 +513,7 @@ function collide() {
     ball.vx = speed * Math.sin(angle);
     ball.vy = -speed * Math.cos(angle);
     ball.y = paddle.y - ball.r;
+    Sound.play("paddle");
     return true;
   }
 
@@ -339,7 +533,13 @@ function collide() {
       else ball.vy = -ball.vy;
       changeSpeed(CONFIG.speedUpPerBrick); // ブロックを壊すたびに少し速くなる
       applySpeed();
-      if (bricks.every(x => !x.alive)) stageClear();
+      Sound.play("brick");
+      const left = bricks.filter(x => x.alive).length;
+      if (left === 0) stageClear();
+      else if (!bgmIsFast && left <= CONFIG.fastBgmAtBricksLeft) {
+        bgmIsFast = true;
+        Sound.fastBGM(stage); // 残りわずか → BGM をアップテンポ版に
+      }
       return true;
     }
   }
@@ -516,8 +716,11 @@ function drawPlay() {
     ctx.fill();
   }
 
-  // 操作の案内（パドルの下＝指を置く場所）
-  text("ここを左右になぞって操作", W / 2, H - 50, "12px sans-serif", "#4b5563");
+  // 操作の案内（パドルの下＝指を置く場所）。場所が分かるよう薄く色を付ける
+  const zoneTop = paddle.y + paddle.h + 24;
+  ctx.fillStyle = "rgba(255,255,255,0.035)";
+  roundRect(8, zoneTop, W - 16, H - zoneTop - 8, 14); ctx.fill();
+  text("ここを左右になぞって操作", W / 2, (zoneTop + H - 8) / 2, "12px sans-serif", "#4b5563");
 
   if (scene === "ready") {
     drawMessage([{ t: "タップ / クリックで発射", font: "bold 24px sans-serif", color: "#f3f4f6" }]);
@@ -579,7 +782,9 @@ const loads = [];
 for (let i = 0; i < STAGE_COUNT; i++) {
   const n = i + 1;
   loads.push(Promise.all([
-    loadImage(`block${n}a.png`), loadImage(`block${n}b.png`), loadImage(`block${n}c.png`),
+    loadImage(`${CONFIG.imageDir}block${n}a.png`),
+    loadImage(`${CONFIG.imageDir}block${n}b.png`),
+    loadImage(`${CONFIG.imageDir}block${n}c.png`),
   ]).then(([a, b, c]) => {
     stageImgs[i] = {
       a, b, c,
@@ -588,7 +793,8 @@ for (let i = 0; i < STAGE_COUNT; i++) {
     };
   }));
 }
-loads.push(loadImage(CONFIG.clearImage).then(img => { clearImg = img; }));
+loads.push(loadImage(CONFIG.imageDir + CONFIG.clearImage).then(img => { clearImg = img; }));
+Sound.load(); // 音は裏で読み込む（読み込み中でもゲームは始められる）
 
 Promise.all(loads).then(() => {
   resetAll();
